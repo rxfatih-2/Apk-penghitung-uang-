@@ -114,31 +114,34 @@ st.markdown(
         }
 
         [data-testid="stForm"] {
-            background: rgba(19, 25, 35, 0.9);
+            background: rgba(19, 25, 35, 0.92);
             border: 1px solid rgba(148, 163, 184, 0.16);
             border-radius: 18px;
             padding: 18px 18px 12px 18px;
         }
 
-        .stButton > button, [data-testid="stFormSubmitButton"] > button {
+        .stButton > button,
+        [data-testid="stFormSubmitButton"] > button,
+        [data-testid="stDownloadButton"] > button {
             background: #10b981 !important;
             color: #062118 !important;
             font-weight: 700 !important;
             border: none !important;
             border-radius: 12px !important;
             padding: 0.6rem 1.1rem !important;
-            transition: transform 0.12s ease, filter 0.12s ease !important;
         }
 
-        .stButton > button:hover, [data-testid="stFormSubmitButton"] > button:hover {
-            filter: brightness(1.08);
-            transform: translateY(-1px);
+        .stButton > button *,
+        [data-testid="stFormSubmitButton"] > button *,
+        [data-testid="stDownloadButton"] > button * {
+            color: #062118 !important;
         }
 
         [data-testid="stDataFrame"] {
             border-radius: 14px;
             overflow: hidden;
-            border: 1px solid rgba(148, 163, 184, 0.14);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(19, 25, 35, 0.92);
         }
     </style>
     """,
@@ -162,7 +165,6 @@ def simpan_data(df: pd.DataFrame) -> None:
 if "df_transaksi" not in st.session_state:
     st.session_state.df_transaksi = muat_data()
 
-# Header
 st.markdown('<div class="app-eyebrow">Personal Cashflow</div>', unsafe_allow_html=True)
 st.markdown('<h1 class="app-title">Buku Kas & Penghasilan</h1>', unsafe_allow_html=True)
 st.markdown(
@@ -170,7 +172,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Form input
 with st.form("form_transaksi", clear_on_submit=True):
     col1, col2 = st.columns(2)
     with col1:
@@ -201,7 +202,6 @@ with st.form("form_transaksi", clear_on_submit=True):
                 ignore_index=True,
             )
             simpan_data(st.session_state.df_transaksi)
-            st.toast("Catatan tersimpan.", icon="✓")
             st.rerun()
 
 df = st.session_state.df_transaksi
@@ -211,7 +211,6 @@ if not df.empty:
     total_keluar = float(df[df["Jenis"] == "Pengeluaran"]["Nominal"].sum())
     saldo_bersih = total_masuk - total_keluar
 
-    # 3 KPI Cards
     st.markdown(
         f"""
         <div class="kpi-grid">
@@ -232,7 +231,6 @@ if not df.empty:
         unsafe_allow_html=True,
     )
 
-    # Chart perbandingan
     st.markdown('<div class="section-head">Perbandingan Arus Kas</div>', unsafe_allow_html=True)
     df_chart = pd.DataFrame(
         {
@@ -243,10 +241,22 @@ if not df.empty:
 
     chart = (
         alt.Chart(df_chart)
-        .mark_bar(cornerRadiusTopLeft=8, cornerRadiusTopRight=8, size=56)
+        .mark_bar(cornerRadiusTopLeft=8, cornerRadiusTopRight=8, size=52)
         .encode(
-            x=alt.X("Jenis:N", title=None, axis=alt.Axis(labelColor="#cbd5e1", labelFontSize=12)),
-            y=alt.Y("Total:Q", title="Rupiah (Rp)", axis=alt.Axis(labelColor="#94a3b8", gridColor="rgba(148,163,184,0.1)")),
+            x=alt.X(
+                "Jenis:N",
+                title=None,
+                axis=alt.Axis(labelColor="#e2e8f0", labelFontSize=12, labelAngle=0),
+            ),
+            y=alt.Y(
+                "Total:Q",
+                title="Rupiah (Rp)",
+                axis=alt.Axis(
+                    labelColor="#94a3b8",
+                    titleColor="#94a3b8",
+                    gridColor="rgba(148,163,184,0.12)",
+                ),
+            ),
             color=alt.Color(
                 "Jenis:N",
                 scale=alt.Scale(
@@ -260,17 +270,15 @@ if not df.empty:
                 alt.Tooltip("Total:Q", format=",.0f", title="Nominal (Rp)"),
             ],
         )
-        .properties(height=230)
-        .configure_view(strokeWidth=0, fill="rgba(19, 25, 35, 0.72)")
-        .configure_axis(domainColor="rgba(148,163,184,0.16)")
+        .properties(height=240, background="#131923")
+        .configure_view(strokeWidth=0, fill="#131923")
+        .configure_axis(domainColor="rgba(148,163,184,0.2)")
     )
     st.altair_chart(chart, use_container_width=True)
 
-    # Riwayat
     st.markdown('<div class="section-head">Riwayat Transaksi</div>', unsafe_allow_html=True)
     st.dataframe(df, use_container_width=True, hide_index=True)
 
-    # Aksi bawah
     col_dl, col_del = st.columns(2)
     with col_dl:
         csv = df.to_csv(index=False).encode("utf-8")
