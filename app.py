@@ -30,8 +30,17 @@ st.markdown(
             color: #f1f5f9;
         }
 
+        [data-testid="stHeader"] {
+            background: #0b0e14 !important;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+        }
+
+        [data-testid="stHeader"] * {
+            color: #cbd5e1 !important;
+        }
+
         .block-container {
-            padding-top: 2.2rem;
+            padding-top: 3.6rem !important;
             padding-bottom: 3rem;
             max-width: 720px;
         }
