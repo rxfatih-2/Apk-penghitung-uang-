@@ -1,10 +1,9 @@
-import os
 import altair as alt
 import pandas as pd
+import requests
 import streamlit as st
 from datetime import date
 
-FILE_DATA = "data_transaksi.csv"
 KOLOM = ["Tanggal", "Jenis", "Kategori", "Nominal"]
 
 st.set_page_config(
@@ -158,28 +157,181 @@ st.markdown(
 )
 
 
-def muat_data() -> pd.DataFrame:
-    if os.path.exists(FILE_DATA):
-        df = pd.read_csv(FILE_DATA)
-        if list(df.columns) == KOLOM:
-            df["Nominal"] = pd.to_numeric(df["Nominal"], errors="coerce").fillna(0)
-            return df
-    return pd.DataFrame(columns=KOLOM)
+def get_api_key() -> str:
+    return st.secrets.get("FIREBASE_API_KEY", "")
 
 
-def simpan_data(df: pd.DataFrame) -> None:
-    df.to_csv(FILE_DATA, index=False)
+def get_project_id() -> str:
+    return st.secrets.get("FIREBASE_PROJECT_ID", "")
 
 
-if "df_transaksi" not in st.session_state:
-    st.session_state.df_transaksi = muat_data()
+def auth_email_password(mode: str, email: str, password: str) -> dict:
+    api_key = get_api_key()
+    if not api_key:
+        return {"error": "FIREBASE_API_KEY belum diisi di Streamlit Secrets."}
+
+    endpoint = "signInWithPassword" if mode == "login" else "signUp"
+    url = f"https://identitytoolkit.googleapis.com/v1/accounts:{endpoint}?key={api_key}"
+    payload = {
+        "email": email.strip(),
+        "password": password,
+        "returnSecureToken": True,
+    }
+    resp = requests.post(url, json=payload, timeout=15)
+    data = resp.json()
+    if resp.status_code != 200:
+        msg = data.get("error", {}).get("message", "Autentikasi gagal.")
+        return {"error": msg}
+    return data
+
+
+def muat_transaksi_user(uid: str, id_token: str) -> pd.DataFrame:
+    project_id = get_project_id()
+    if not project_id:
+        return pd.DataFrame(columns=KOLOM)
+
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{project_id}"
+        f"/databases/(default)/documents/users/{uid}/transaksi"
+    )
+    headers = {"Authorization": f"Bearer {id_token}"}
+    resp = requests.get(url, headers=headers, timeout=15)
+    if resp.status_code != 200:
+        return pd.DataFrame(columns=KOLOM)
+
+    docs = resp.json().get("documents", [])
+    rows = []
+    for doc in docs:
+        fields = doc.get("fields", {})
+        nominal_raw = fields.get("Nominal", {}).get("doubleValue")
+        if nominal_raw is None:
+            nominal_raw = fields.get("Nominal", {}).get("integerValue", 0)
+        rows.append(
+            {
+                "Tanggal": fields.get("Tanggal", {}).get("stringValue", ""),
+                "Jenis": fields.get("Jenis", {}).get("stringValue", ""),
+                "Kategori": fields.get("Kategori", {}).get("stringValue", ""),
+                "Nominal": float(nominal_raw or 0),
+            }
+        )
+    if not rows:
+        return pd.DataFrame(columns=KOLOM)
+    return pd.DataFrame(rows, columns=KOLOM)
+
+
+def simpan_transaksi_user(uid: str, id_token: str, row: dict) -> bool:
+    project_id = get_project_id()
+    if not project_id:
+        return False
+
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{project_id}"
+        f"/databases/(default)/documents/users/{uid}/transaksi"
+    )
+    headers = {"Authorization": f"Bearer {id_token}"}
+    body = {
+        "fields": {
+            "Tanggal": {"stringValue": str(row["Tanggal"])},
+            "Jenis": {"stringValue": str(row["Jenis"])},
+            "Kategori": {"stringValue": str(row["Kategori"])},
+            "Nominal": {"doubleValue": float(row["Nominal"])},
+        }
+    }
+    resp = requests.post(url, headers=headers, json=body, timeout=15)
+    return resp.status_code in (200, 201)
+
+
+def hapus_semua_transaksi_user(uid: str, id_token: str) -> None:
+    project_id = get_project_id()
+    if not project_id:
+        return
+
+    base_url = (
+        f"https://firestore.googleapis.com/v1/projects/{project_id}"
+        f"/databases/(default)/documents/users/{uid}/transaksi"
+    )
+    headers = {"Authorization": f"Bearer {id_token}"}
+    resp = requests.get(base_url, headers=headers, timeout=15)
+    if resp.status_code == 200:
+        for doc in resp.json().get("documents", []):
+            doc_name = doc.get("name", "")
+            if doc_name:
+                requests.delete(
+                    f"https://firestore.googleapis.com/v1/{doc_name}",
+                    headers=headers,
+                    timeout=15,
+                )
+
 
 st.markdown('<div class="app-eyebrow">Personal Cashflow</div>', unsafe_allow_html=True)
 st.markdown('<h1 class="app-title">Buku Kas & Penghasilan</h1>', unsafe_allow_html=True)
+
+if "user" not in st.session_state:
+    st.session_state.user = None
+
+if not st.session_state.user:
+    st.markdown(
+        '<p class="app-subtitle">Masuk atau daftar akun dulu supaya catatanmu privat dan tidak tercampur dengan orang lain.</p>',
+        unsafe_allow_html=True,
+    )
+    tab_login, tab_daftar = st.tabs(["Masuk", "Daftar Akun"])
+
+    with tab_login:
+        with st.form("form_login"):
+            email_in = st.text_input("Email")
+            pass_in = st.text_input("Password", type="password")
+            btn_login = st.form_submit_button("Masuk", use_container_width=True)
+            if btn_login:
+                if not email_in or not pass_in:
+                    st.warning("Isi email dan password dulu.")
+                else:
+                    res = auth_email_password("login", email_in, pass_in)
+                    if "error" in res:
+                        st.error(f"Gagal masuk: {res['error']}")
+                    else:
+                        st.session_state.user = {
+                            "uid": res["localId"],
+                            "email": res["email"],
+                            "idToken": res["idToken"],
+                        }
+                        st.rerun()
+
+    with tab_daftar:
+        with st.form("form_daftar"):
+            email_up = st.text_input("Email Baru")
+            pass_up = st.text_input("Password (minimal 6 karakter)", type="password")
+            btn_daftar = st.form_submit_button("Buat Akun", use_container_width=True)
+            if btn_daftar:
+                if len(pass_up) < 6 or not email_up:
+                    st.warning("Isi email valid dan password minimal 6 karakter.")
+                else:
+                    res = auth_email_password("signup", email_up, pass_up)
+                    if "error" in res:
+                        st.error(f"Gagal daftar: {res['error']}")
+                    else:
+                        st.session_state.user = {
+                            "uid": res["localId"],
+                            "email": res["email"],
+                            "idToken": res["idToken"],
+                        }
+                        st.rerun()
+    st.stop()
+
+user = st.session_state.user
 st.markdown(
-    '<p class="app-subtitle">Catat arus masuk-keluar tanpa ribet, pantau selisihnya, dan ekspor kapan saja.</p>',
+    f'<p class="app-subtitle">Akun aktif: <b>{user["email"]}</b> — data terpisah per akun.</p>',
     unsafe_allow_html=True,
 )
+
+col_info, col_out = st.columns([3, 1])
+with col_info:
+    st.caption("Data tersimpan aman di Firestore per akun.")
+with col_out:
+    if st.button("Keluar", use_container_width=True):
+        st.session_state.user = None
+        st.rerun()
+
+df = muat_transaksi_user(user["uid"], user["idToken"])
 
 with st.form("form_transaksi", clear_on_submit=True):
     col1, col2 = st.columns(2)
@@ -196,24 +348,20 @@ with st.form("form_transaksi", clear_on_submit=True):
         if kategori.strip() == "" or nominal <= 0:
             st.warning("Isi kategori dan nominal lebih dari Rp 0 dulu.")
         else:
-            baris_baru = pd.DataFrame(
-                [
-                    {
-                        "Tanggal": str(tanggal),
-                        "Jenis": jenis,
-                        "Kategori": kategori.strip(),
-                        "Nominal": float(nominal),
-                    }
-                ]
+            ok = simpan_transaksi_user(
+                user["uid"],
+                user["idToken"],
+                {
+                    "Tanggal": str(tanggal),
+                    "Jenis": jenis,
+                    "Kategori": kategori.strip(),
+                    "Nominal": float(nominal),
+                },
             )
-            st.session_state.df_transaksi = pd.concat(
-                [st.session_state.df_transaksi, baris_baru],
-                ignore_index=True,
-            )
-            simpan_data(st.session_state.df_transaksi)
-            st.rerun()
-
-df = st.session_state.df_transaksi
+            if ok:
+                st.rerun()
+            else:
+                st.error("Gagal menyimpan ke Firestore. Cek FIREBASE_PROJECT_ID di Secrets.")
 
 if not df.empty:
     total_masuk = float(df[df["Jenis"] == "Pemasukan"]["Nominal"].sum())
@@ -300,8 +448,7 @@ if not df.empty:
         )
     with col_del:
         if st.button("Reset Data", use_container_width=True):
-            st.session_state.df_transaksi = pd.DataFrame(columns=KOLOM)
-            simpan_data(st.session_state.df_transaksi)
+            hapus_semua_transaksi_user(user["uid"], user["idToken"])
             st.rerun()
 else:
-    st.info("Belum ada catatan. Masukkan transaksi pertamamu di form atas.")
+    st.info("Belum ada catatan untuk akun ini. Masukkan transaksi pertamamu di form atas.")
